@@ -1,0 +1,188 @@
+openapi: 3.0.3
+info:
+  title: Insure360-GH Platform APIs
+  version: 0.1.0
+servers:
+  - url: https://api.insure360gh.local/v1
+paths:
+  /quotes:
+    post:
+      summary: Create a quote
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Quote'
+      responses: { '201': { description: Created } }
+  /underwriting/decisions:
+    post:
+      summary: Record underwriting decision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UWDecision' }
+      responses: { '201': { description: Decision recorded } }
+  /contracts:
+    post:
+      summary: Create policy/contract
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Policy' }}}}
+      responses: { '201': { description: Created } }
+  /cashflows:
+    post:
+      summary: Ingest contract-level cash flows
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Cashflows' }}}}
+      responses: { '202': { description: Accepted } }
+  /claims:
+    post:
+      summary: Register FNOL / claim
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Claim' }}}}
+      responses: { '201': { description: Created } }
+  /claims/{claimId}/reserve:
+    post:
+      summary: Set or adjust claim reserve
+      parameters: [ { in: path, name: claimId, required: true, schema: { type: string } } ]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Reserve' }}}}
+      responses: { '200': { description: OK } }
+  /reinsurance/cede:
+    post:
+      summary: Cede a share to treaty
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/ReinsuranceCession' }}}}
+      responses: { '201': { description: Cedent recorded } }
+  /ifrs17/measurements/run:
+    post:
+      summary: Trigger IFRS 17 measurement for a period
+      parameters:
+        - in: query
+          name: period
+          required: true
+          schema: { type: string, example: '2025-06' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                model: { type: string, enum: [GMM, PAA, VFA] }
+                ociPolicy: { type: string, enum: [OCI, PnL] }
+                raParams: { $ref: '#/components/schemas/RAParams' }
+                coverageUnits: { $ref: '#/components/schemas/CoverageUnits' }
+      responses: { '200': { description: OK } }
+  /subledger/journals:
+    post:
+      summary: Create journals from measurement movements
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Movements' }}}}
+      responses: { '201': { description: Posted } }
+  /solvency/calc:
+    post:
+      summary: Run NIC solvency calculation (Life or Non-Life)
+      requestBody: 
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                companyType: { type: string, enum: [Life, NonLife] }
+                asOf: { type: string, format: date }
+      responses: { '200': { description: Ratios computed } }
+  /reports/sdr:
+    post:
+      summary: Build NIC SDR files for submission
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { period: { type: string }}}}}}
+      responses: { '200': { description: Files ready, returns presigned links } }
+  /crm/leads:
+    post:
+      summary: Create a sales lead
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Lead' }}}}
+      responses: { '201': { description: Created } }
+  /hr/employees:
+    post:
+      summary: Add an employee
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Employee' }}}}
+      responses: { '201': { description: Created } }
+  /marketing/campaigns:
+    post:
+      summary: Create a marketing campaign
+      requestBody: { required: true, content: { application/json: { schema: { $ref: '#/components/schemas/Campaign' }}}}
+      responses: { '201': { description: Created } }
+components:
+  schemas:
+    Quote:
+      type: object
+      properties:
+        quoteId: { type: string }
+        productId: { type: string }
+        partyId: { type: string }
+        premiumIndicative: { type: number }
+    UWDecision:
+      type: object
+      properties:
+        quoteId: { type: string }
+        decision: { type: string, enum: [Accept, Refer, Decline] }
+        reason: { type: string }
+    Policy:
+      type: object
+      properties:
+        policyId: { type: string }
+        productId: { type: string }
+        policyholderId: { type: string }
+        inceptionDate: { type: string, format: date }
+        expiryDate: { type: string, format: date }
+        status: { type: string }
+    Cashflows:
+      type: array
+      items: { type: object, properties: { policyId: {type: string}, groupId: {type: string}, date: {type: string, format: date}, type: {type: string}, amount: {type: number}, ccy: {type: string} } }
+    Claim:
+      type: object
+      properties:
+        claimId: { type: string }
+        policyId: { type: string }
+        lossDate: { type: string, format: date }
+        description: { type: string }
+    Reserve:
+      type: object
+      properties:
+        claimId: { type: string }
+        amount: { type: number }
+        currency: { type: string }
+    ReinsuranceCession:
+      type: object
+      properties:
+        policyId: { type: string }
+        treatyId: { type: string }
+        share: { type: number }
+    RAParams:
+      type: object
+      properties:
+        method: {type: string, enum: [ConfidenceLevel, CostOfCapital]}
+        confidenceLevel: {type: number}
+        assumptions: {type: object}
+    CoverageUnits:
+      type: array
+      items: { type: object, properties: { groupId: {type: string}, period: {type: string}, units: {type: number} } }
+    Movements:
+      type: object
+      properties:
+        groups:
+          type: array
+          items:
+            type: object
+            properties:
+              groupId: {type: string}
+              deltaLRC: {type: number}
+              deltaLIC: {type: number}
+              deltaCSM: {type: number}
+              financeAccretion: {type: number}
+              oci: {type: number}
+    Lead:
+      type: object
+      properties: { leadId: {type: string}, name: {type: string}, contact: {type: string}, source: {type: string} }
+    Employee:
+      type: object
+      properties: { employeeId: {type: string}, name: {type: string}, role: {type: string}, startDate: {type: string, format: date} }
+    Campaign:
+      type: object
+      properties: { campaignId: {type: string}, name: {type: string}, startDate: {type: string, format: date}, channel: {type: string}, budget: {type: number} }

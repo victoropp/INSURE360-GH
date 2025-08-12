@@ -1,0 +1,194 @@
+ifrs17_engine/__init__.py
+python
+Copy
+Edit
+"""
+ifrs17_engine
+Starter package wiring core measurement mechanics for IFRS 17.
+NOT PRODUCTION-READY. For education & scaffolding only.
+"""
+__all__ = ["grouping", "discounting", "ra", "csm", "paa", "reinsurance", "transition", "postings"]
+ifrs17_engine/grouping.py
+python
+Copy
+Edit
+from dataclasses import dataclass
+from typing import List, Tuple
+
+@dataclass
+class Contract:
+    id: str
+    inception_year: int
+    risk_type: str
+    expected_loss_ratio: float
+
+@dataclass
+class Group:
+    id: str
+    inception_year: int
+    onerous: bool
+
+def run_onerous_test(contracts: List[Contract]) -> bool:
+    # naive proxy: if average expected loss ratio > 100%, treat as onerous
+    if not contracts:
+        return False
+    avg = sum(c.expected_loss_ratio for c in contracts) / len(contracts)
+    return avg > 1.0
+
+def bucket_by_similar_risk(contracts: List[Contract]) -> List[List[Contract]]:
+    buckets = {}
+    for c in contracts:
+        buckets.setdefault(c.risk_type, []).append(c)
+    return list(buckets.values())
+
+def bucket_by_annual_cohort(contracts: List[Contract]) -> List[List[Contract]]:
+    buckets = {}
+    for c in contracts:
+        buckets.setdefault(c.inception_year, []).append(c)
+    return list(buckets.values())
+
+def group_contracts(contracts: List[Contract]) -> List[Group]:
+    groups: List[Group] = []
+    for risk_bucket in bucket_by_similar_risk(contracts):
+        for cohort in bucket_by_annual_cohort(risk_bucket):
+            onerous = run_onerous_test(cohort)
+            gid = f"{cohort[0].risk_type}-{cohort[0].inception_year}"
+            groups.append(Group(id=gid, inception_year=cohort[0].inception_year, onerous=onerous))
+    return groups
+ifrs17_engine/discounting.py
+python
+Copy
+Edit
+from typing import Iterable
+
+def present_value(cashflows: Iterable[tuple], df_fn) -> float:
+    """
+    cashflows: iterable of (t_years, amount)
+    df_fn: function t → discount factor
+    """
+    return sum(amount * df_fn(t) for t, amount in cashflows)
+ifrs17_engine/ra.py
+python
+Copy
+Edit
+import math
+from typing import Sequence
+
+def risk_adjustment_confidence_level(distribution: Sequence[float], conf_level: float) -> float:
+    """
+    Very simple RA proxy: percentile - mean.
+    distribution: list of simulated fulfilment CFs under non-financial risk
+    conf_level: e.g. 0.75 for 75%
+    """
+    if not distribution:
+        return 0.0
+    xs = sorted(distribution)
+    k = min(len(xs) - 1, max(0, int(conf_level * (len(xs) - 1))))
+    pctl = xs[k]
+    mean = sum(xs) / len(xs)
+    return pctl - mean
+ifrs17_engine/csm.py
+python
+Copy
+Edit
+from dataclasses import dataclass
+
+@dataclass
+class GroupState:
+    csm_opening: float
+    locked_in_rate: float  # per period
+    assumption_change_to_csm: float
+
+def rollforward_csm(state: GroupState, coverage_units_period: float, total_future_coverage_units: float):
+    csm = state.csm_opening
+    # finance accretion
+    csm += csm * state.locked_in_rate
+    # assumption change routed to CSM
+    csm += state.assumption_change_to_csm
+    # services provided
+    alloc = 0.0
+    if total_future_coverage_units > 0:
+        alloc = csm * (coverage_units_period / total_future_coverage_units)
+        csm -= alloc
+    return csm, alloc
+ifrs17_engine/paa.py
+python
+Copy
+Edit
+def measure_paa(lrc_opening: float, premiums: float, acq_amort: float, services: float,
+                incurred_claims: float, paid_claims: float, chc: float):
+    lrc = lrc_opening + premiums - acq_amort - services
+    lic = incurred_claims - paid_claims + chc
+    loss_component = max(0.0, -lrc)
+    return max(0.0, lrc), lic, loss_component
+ifrs17_engine/reinsurance.py
+python
+Copy
+Edit
+def align_loss_recovery_timing(underlying_losses: float, expected_recovery_share: float) -> float:
+    """
+    Simple proportional allocation: aligns recoveries to underlying losses.
+    """
+    return underlying_losses * expected_recovery_share
+ifrs17_engine/transition.py
+python
+Copy
+Edit
+def opening_balances(method: str, fair_value: float = 0.0, reconstructed_liability: float = 0.0):
+    """
+    Compute opening balances as of transition date based on selected method.
+    """
+    if method == "FullRetrospective":
+        return reconstructed_liability
+    if method == "ModifiedRetrospective":
+        return reconstructed_liability  # with simplifying adjustments applied externally
+    return fair_value  # Fair Value method
+ifrs17_engine/postings.py
+python
+Copy
+Edit
+def service_revenue_entry(csm_release: float):
+    """
+    Constructs posting lines for releasing service revenue from CSM.
+    """
+    return [
+        {"account": "InsuranceLiability_CSM", "dr": -csm_release, "cr": 0.0},
+        {"account": "InsuranceRevenue", "dr": 0.0, "cr": csm_release},
+    ]
+Tests (in ifrs17_engine/tests/)
+test_grouping.py
+python
+Copy
+Edit
+from ifrs17_engine.grouping import Contract, group_contracts
+
+def test_grouping_basic():
+    cs = [
+        Contract(id="A", inception_year=2025, risk_type="motor", expected_loss_ratio=0.8),
+        Contract(id="B", inception_year=2025, risk_type="motor", expected_loss_ratio=1.2)
+    ]
+    gs = group_contracts(cs)
+    assert gs and gs[0].inception_year == 2025
+test_csm.py
+python
+Copy
+Edit
+from ifrs17_engine.csm import GroupState, rollforward_csm
+
+def test_csm_rollforward():
+    s = GroupState(csm_opening=100.0, locked_in_rate=0.02, assumption_change_to_csm=0.0)
+    csm, alloc = rollforward_csm(s, coverage_units_period=10, total_future_coverage_units=100)
+    assert round(alloc, 2) > 0 and round(csm, 2) < 102.0
+How to use locally
+Create a directory ifrs17_engine/ and add those .py files accordingly.
+
+Inside it, create a folder tests/ and add the test files.
+
+Install dependencies (if any) and run:
+
+bash
+Copy
+Edit
+pytest ifrs17_engine/tests/
+to run the basic sanity tests.
+
